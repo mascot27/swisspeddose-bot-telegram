@@ -52,6 +52,40 @@ This project checks the [SwissPedDose database](https://db.swisspeddose.ch) for 
    python check_release.py
    ```
 
+## Dry-run mode
+
+Test the full check without sending any notifications or writing state files:
+
+- Set the environment variable `DRY_RUN=true` (case-insensitive), or
+- Pass the `--dry-run` flag:
+  ```bash
+  python check_release.py --dry-run
+  ```
+
+In dry-run mode the script still fetches and parses the release date, but instead of contacting Telegram/SMTP servers it prints what it would do, e.g.:
+
+```
+[DRY RUN] Would send Telegram: New SwissPedose release published on 2026-05-12!
+[DRY RUN] Would send email 'New SwissPedose Release': New SwissPedose release published on 2026-05-12!
+```
+
+It also does not write `last_release_date.txt` or `latest_check_date.txt`; the intended writes are printed instead:
+
+```
+[DRY RUN] Would write 2026-05-12 to last_release_date.txt
+```
+
+## Running tests
+
+The test suite (`tests/test_check_release.py`) is fully offline — all HTTP access is mocked and state files are written to a temporary directory, so no credentials or network access are needed:
+
+```bash
+pip install pytest
+python -m pytest
+```
+
+The same step runs automatically in GitHub Actions before the release check itself.
+
 ## File Descriptions
 
 - `check_release.py`: Main script for checking releases and sending notifications.
