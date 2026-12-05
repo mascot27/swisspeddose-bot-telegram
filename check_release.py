@@ -1,4 +1,5 @@
 import os
+import sys
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -14,6 +15,18 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 CHECK_URL = "https://db.swisspeddose.ch"
 LAST_DATE_FILE = "last_release_date.txt"
 LATEST_CHECK_DATE_FILE = "latest_check_date.txt"
+
+def _is_dry_run():
+    """Return True when dry-run mode is enabled.
+
+    Dry-run is activated by the environment variable DRY_RUN=true
+    (case-insensitive) or by passing --dry-run on the command line.
+    In dry-run mode no notifications are sent and no state files are
+    written; the intended actions are printed instead.
+    """
+    if os.getenv("DRY_RUN", "").strip().lower() == "true":
+        return True
+    return "--dry-run" in sys.argv[1:]
 
 def _make_session():
     session = requests.Session()
@@ -122,6 +135,9 @@ def fetch_release_date(url):
     return None, error_msg
 
 def send_telegram_message(token, chat_id, text):
+    if _is_dry_run():
+        print(f"[DRY RUN] Would send Telegram: {text}")
+        return True
     if not token or not chat_id:
         print("Telegram credentials not set. Skipping Telegram notification.")
         return False
@@ -139,6 +155,9 @@ def send_telegram_message(token, chat_id, text):
         return False
 
 def send_email_notification(subject, body):
+    if _is_dry_run():
+        print(f"[DRY RUN] Would send email '{subject}': {body}")
+        return
     smtp_server = "smtp.gmail.com"
     smtp_port = 465  # SSL port
     from_addr = os.getenv("EMAIL_FROM")
@@ -171,11 +190,16 @@ def load_last_date(file_path):
         return datetime.strptime(date_str, "%Y-%m-%d").date()
 
 def save_last_date(file_path, date_obj):
+    if _is_dry_run():
+        print(f"[DRY RUN] Would write {date_obj.strftime('%Y-%m-%d')} to {file_path}")
+        return
     with open(file_path, "w") as f:
         f.write(date_obj.strftime("%Y-%m-%d"))
     print(f"Last release date saved: {date_obj}")
 
 def main():
+    if _is_dry_run():
+        print("[DRY RUN] Dry-run mode enabled: nothing will be sent and no files will be written.")
     # Determine if notifications should always be sent when no new release
     always_notify_env = os.getenv("ALWAYS_NOTIFY", "false").lower() == "true"
     today_is_monday = datetime.utcnow().weekday() == 0
