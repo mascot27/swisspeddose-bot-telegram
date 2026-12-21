@@ -11,7 +11,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Diagnose SMTP connectivity
+      - name: Diagnose SMTP authentication
         env:
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
@@ -19,40 +19,31 @@ jobs:
           EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
         run: |
           python - <<'EOF'
-          import os, smtplib, socket, ssl, traceback
+          import os, smtplib
 
-          user = os.getenv("EMAIL_USER")
-          password = os.getenv("EMAIL_PASS")
-          print("credentials present:", bool(user), bool(password))
+          user = os.getenv("EMAIL_USER", "")
+          password = os.getenv("EMAIL_PASS", "")
+          print("user length:", len(user), "password length:", len(password))
+          print("user has whitespace:", any(c.isspace() for c in user))
+          print("password has whitespace:", any(c.isspace() for c in password))
+          print("user contains @:", "@" in user)
 
-          # Raw TCP + TLS stage test, port 465
-          try:
-              ctx = ssl.create_default_context()
-              with socket.create_connection(("smtp.gmail.com", 465), timeout=15) as sock:
-                  with ctx.wrap_socket(sock, server_hostname="smtp.gmail.com") as tls:
-                      print("465 raw TCP+TLS: ok, cipher:", tls.cipher()[0])
-          except Exception as e:
-              print("465 raw TCP+TLS FAILED:", type(e).__name__, e)
-
-          # Full SMTP_SSL flow, port 465 (like check_release.py)
           try:
               with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as smtp:
-                  print("465 SMTP_SSL: connected, greeting ok")
-                  smtp.login(user, password)
-                  print("465 SMTP_SSL: login ok")
+                  code, msg = smtp.ehlo()
+                  print("EHLO response:", code)
+                  print("AUTH mechanisms advertised:", smtp.esmtp_features.get("auth", ""))
+                  try:
+                      code, resp = smtp.auth(
+                          "PLAIN",
+                          lambda challenge=None: "\0" + user + "\0" + password,
+                      )
+                      print("AUTH response:", code, resp.decode(errors="replace"))
+                  except smtplib.SMTPAuthenticationError as e:
+                      print("AUTH rejected. Server code:", e.smtp_code)
+                      print("AUTH rejected. Server response:", e.smtp_error.decode(errors="replace"))
+                  except Exception as e:
+                      print("AUTH connection error:", type(e).__name__, e)
           except Exception as e:
-              print("465 SMTP_SSL FAILED:", type(e).__name__, e)
-              traceback.print_exc()
-
-          # Alternative: port 587 with STARTTLS
-          try:
-              with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as smtp:
-                  smtp.ehlo()
-                  smtp.starttls()
-                  smtp.ehlo()
-                  print("587 STARTTLS: connected + TLS ok")
-                  smtp.login(user, password)
-                  print("587 STARTTLS: login ok")
-          except Exception as e:
-              print("587 STARTTLS FAILED:", type(e).__name__, e)
+              print("SMTP connection error:", type(e).__name__, e)
           EOF
