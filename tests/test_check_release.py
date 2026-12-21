@@ -59,13 +59,11 @@ def _state_files(monkeypatch, tmp_path):
     return last_file, check_file
 
 
-def _mock_sends(monkeypatch):
-    """Replace both notification senders with mocks and return them."""
+def _mock_telegram(monkeypatch):
+    """Replace the Telegram sender with a mock and return it."""
     telegram = mock.MagicMock(return_value=True)
-    email = mock.MagicMock()
     monkeypatch.setattr(check_release, "send_telegram_message", telegram)
-    monkeypatch.setattr(check_release, "send_email_notification", email)
-    return telegram, email
+    return telegram
 
 
 # HTML samples ----------------------------------------------------------------
@@ -221,15 +219,13 @@ def test_main_new_release_notifies_and_saves(tmp_path, monkeypatch):
     last_file, check_file = _state_files(monkeypatch, tmp_path)
     release_date = date(2026, 5, 12)
     monkeypatch.setattr(check_release, "fetch_release_date", lambda url: (release_date, None))
-    telegram, email = _mock_sends(monkeypatch)
+    telegram = _mock_telegram(monkeypatch)
     _freeze_now(monkeypatch, datetime(2026, 12, 9, 9, 0))  # Wednesday
 
     check_release.main()
 
     telegram.assert_called_once()
     assert "New SwissPedose release published on 2026-05-12" in telegram.call_args[0][2]
-    email.assert_called_once()
-    assert email.call_args[0][0] == "New SwissPedose Release"
     assert last_file.read_text() == "2026-05-12"
     assert check_file.read_text() == "2026-12-09"
 
@@ -239,13 +235,12 @@ def test_main_same_release_on_non_monday_is_silent(tmp_path, monkeypatch):
     last_file.write_text("2026-05-12")
     release_date = date(2026, 5, 12)
     monkeypatch.setattr(check_release, "fetch_release_date", lambda url: (release_date, None))
-    telegram, email = _mock_sends(monkeypatch)
+    telegram = _mock_telegram(monkeypatch)
     _freeze_now(monkeypatch, datetime(2026, 12, 9, 9, 0))  # Wednesday
 
     check_release.main()
 
     telegram.assert_not_called()
-    email.assert_not_called()
     assert last_file.read_text() == "2026-05-12"
     # The check-date file is still refreshed to keep the repo active.
     assert check_file.read_text() == "2026-12-09"
@@ -256,15 +251,13 @@ def test_main_same_release_on_monday_sends_weekly_status(tmp_path, monkeypatch):
     last_file.write_text("2026-05-12")
     release_date = date(2026, 5, 12)
     monkeypatch.setattr(check_release, "fetch_release_date", lambda url: (release_date, None))
-    telegram, email = _mock_sends(monkeypatch)
+    telegram = _mock_telegram(monkeypatch)
     _freeze_now(monkeypatch, datetime(2026, 12, 7, 9, 0))  # Monday
 
     check_release.main()
 
     telegram.assert_called_once()
     assert "No new SwissPedose release" in telegram.call_args[0][2]
-    email.assert_called_once()
-    assert email.call_args[0][0] == "SwissPedose Release Status"
 
 
 def test_main_always_notify_sends_status_on_non_monday(tmp_path, monkeypatch):
@@ -272,7 +265,7 @@ def test_main_always_notify_sends_status_on_non_monday(tmp_path, monkeypatch):
     last_file.write_text("2026-05-12")
     release_date = date(2026, 5, 12)
     monkeypatch.setattr(check_release, "fetch_release_date", lambda url: (release_date, None))
-    telegram, email = _mock_sends(monkeypatch)
+    telegram = _mock_telegram(monkeypatch)
     monkeypatch.setenv("ALWAYS_NOTIFY", "true")
     _freeze_now(monkeypatch, datetime(2026, 12, 9, 9, 0))  # Wednesday
 
@@ -280,8 +273,6 @@ def test_main_always_notify_sends_status_on_non_monday(tmp_path, monkeypatch):
 
     telegram.assert_called_once()
     assert "No new SwissPedose release" in telegram.call_args[0][2]
-    email.assert_called_once()
-    assert email.call_args[0][0] == "SwissPedose Release Status"
 
 
 def test_main_fetch_failure_sends_warning(tmp_path, monkeypatch):
@@ -289,7 +280,7 @@ def test_main_fetch_failure_sends_warning(tmp_path, monkeypatch):
     monkeypatch.setattr(
         check_release, "fetch_release_date", lambda url: (None, "site unreachable")
     )
-    telegram, email = _mock_sends(monkeypatch)
+    telegram = _mock_telegram(monkeypatch)
     _freeze_now(monkeypatch, datetime(2026, 12, 9, 9, 0))
 
     check_release.main()
@@ -298,8 +289,6 @@ def test_main_fetch_failure_sends_warning(tmp_path, monkeypatch):
     warning_text = telegram.call_args[0][2]
     assert "Could not fetch release date" in warning_text
     assert "site unreachable" in warning_text
-    email.assert_called_once()
-    assert email.call_args[0][0] == "SwissPedDose Bot Warning"
     # Nothing is recorded when the fetch fails.
     assert not last_file.exists()
     assert not check_file.exists()
@@ -331,17 +320,11 @@ def test_dry_run_sends_nothing_and_writes_no_files(tmp_path, monkeypatch, capsys
     # Credentials are set so that a non-dry-run would really try to send.
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "chat-id")
-    monkeypatch.setenv("EMAIL_FROM", "from@example.com")
-    monkeypatch.setenv("EMAIL_USER", "user")
-    monkeypatch.setenv("EMAIL_TO", "to@example.com")
-    monkeypatch.setenv("EMAIL_PASS", "secret")
 
     # Block any network access at the lowest level: if dry-run leaked, these
     # mocks would record the attempt (and no real server is ever contacted).
     fake_requests = mock.MagicMock()
     monkeypatch.setattr(check_release, "requests", fake_requests)
-    fake_smtplib = mock.MagicMock()
-    monkeypatch.setattr(check_release, "smtplib", fake_smtplib)
 
     release_date = date(2026, 5, 12)
     monkeypatch.setattr(check_release, "fetch_release_date", lambda url: (release_date, None))
@@ -351,26 +334,9 @@ def test_dry_run_sends_nothing_and_writes_no_files(tmp_path, monkeypatch, capsys
 
     out = capsys.readouterr().out
     assert "[DRY RUN] Would send Telegram: New SwissPedose release published on 2026-05-12!" in out
-    assert "[DRY RUN] Would send email 'New SwissPedose Release':" in out
     assert f"[DRY RUN] Would write 2026-05-12 to {last_file}" in out
     assert f"[DRY RUN] Would write 2026-12-09 to {check_file}" in out
 
     fake_requests.post.assert_not_called()
-    fake_smtplib.SMTP_SSL.assert_not_called()
     assert not last_file.exists()
     assert not check_file.exists()
-
-
-def test_email_password_whitespace_is_removed(monkeypatch):
-    monkeypatch.setenv("EMAIL_FROM", "from@example.com")
-    monkeypatch.setenv("EMAIL_USER", "user@example.com")
-    monkeypatch.setenv("EMAIL_TO", "to@example.com")
-    monkeypatch.setenv("EMAIL_PASS", "abcd efgh ijkl mnop")
-    fake_smtplib = mock.MagicMock()
-    monkeypatch.setattr(check_release, "smtplib", fake_smtplib)
-    smtp = fake_smtplib.SMTP_SSL.return_value.__enter__.return_value
-
-    check_release.send_email_notification("Subject", "Body")
-
-    smtp.login.assert_called_once_with("user@example.com", "abcdefghijklmnop")
-    smtp.send_message.assert_called_once()

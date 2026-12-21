@@ -6,8 +6,6 @@ from urllib3.util.retry import Retry
 import re
 from lxml import html
 from datetime import datetime
-import smtplib
-from email.message import EmailMessage
 
 # Environment variables
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -154,34 +152,6 @@ def send_telegram_message(token, chat_id, text):
         print(f"Exception sending Telegram message: {e}")
         return False
 
-def send_email_notification(subject, body):
-    if _is_dry_run():
-        print(f"[DRY RUN] Would send email '{subject}': {body}")
-        return
-    smtp_server = "smtp.gmail.com"
-    smtp_port = 465  # SSL port
-    from_addr = os.getenv("EMAIL_FROM")
-    to_addr = os.getenv("EMAIL_TO")
-    user = os.getenv("EMAIL_USER")
-    # Gmail app passwords are often copied with spaces between groups.
-    # SMTP expects the 16 characters without any whitespace.
-    password = "".join(os.getenv("EMAIL_PASS", "").split())
-    if not all([from_addr, to_addr, user, password]):
-        print("SMTP credentials not set. Skipping email notification.")
-        return
-    msg = EmailMessage()
-    msg.set_content(body)
-    msg["Subject"] = subject
-    msg["From"] = from_addr
-    msg["To"] = to_addr
-    try:
-        with smtplib.SMTP_SSL(smtp_server, smtp_port) as smtp:
-            smtp.login(user, password)
-            smtp.send_message(msg)
-        print("Email notification sent successfully.")
-    except Exception as e:
-        print(f"Failed to send email: {e}")
-
 def load_last_date(file_path):
     if not os.path.exists(file_path):
         return None
@@ -211,7 +181,6 @@ def main():
         msg = f"Could not fetch release date from {CHECK_URL}: {fetch_error}"
         print(msg)
         send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, msg)
-        send_email_notification("SwissPedDose Bot Warning", msg)
         return
 
     # Always write today's date so the repo has activity on every run,
@@ -222,30 +191,22 @@ def main():
     last_release_date = load_last_date(LAST_DATE_FILE)
     if last_release_date is None or current_release_date > last_release_date:
         message = f"New SwissPedose release published on {current_release_date}!"
-        tg_ok = send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, message)
-        if not tg_ok:
-            message += " (Telegram notification failed)"
-        send_email_notification("New SwissPedose Release", message)
+        send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, message)
         save_last_date(LAST_DATE_FILE, current_release_date)
         print("New release detected and notification sent.")
     else:
         if always_notify:
             # Send a notification even when no new release
             info = f"No new SwissPedose release. Latest release date is {current_release_date}."
-            tg_ok = send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, info)
-            if not tg_ok:
-                info += " (Telegram notification failed)"
-            send_email_notification("SwissPedose Release Status", info)
+            send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, info)
             print("Notification sent (no new release).")
         else:
             print("No new release detected.")
+
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:
         error_text = f"Workflow failed: {e}"
-        tg_ok = send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, error_text)
-        if not tg_ok:
-            error_text += " (Telegram notification failed)"
-        send_email_notification("SwissPedDose Bot Error", error_text)
+        send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, error_text)
         raise
