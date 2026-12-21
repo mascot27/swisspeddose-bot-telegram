@@ -163,7 +163,9 @@ def send_email_notification(subject, body):
     from_addr = os.getenv("EMAIL_FROM")
     to_addr = os.getenv("EMAIL_TO")
     user = os.getenv("EMAIL_USER")
-    password = os.getenv("EMAIL_PASS")
+    # Gmail app passwords are often copied with spaces between groups.
+    # SMTP expects the 16 characters without any whitespace.
+    password = "".join(os.getenv("EMAIL_PASS", "").split())
     if not all([from_addr, to_addr, user, password]):
         print("SMTP credentials not set. Skipping email notification.")
         return

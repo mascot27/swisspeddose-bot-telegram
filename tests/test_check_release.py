@@ -359,3 +359,18 @@ def test_dry_run_sends_nothing_and_writes_no_files(tmp_path, monkeypatch, capsys
     fake_smtplib.SMTP_SSL.assert_not_called()
     assert not last_file.exists()
     assert not check_file.exists()
+
+
+def test_email_password_whitespace_is_removed(monkeypatch):
+    monkeypatch.setenv("EMAIL_FROM", "from@example.com")
+    monkeypatch.setenv("EMAIL_USER", "user@example.com")
+    monkeypatch.setenv("EMAIL_TO", "to@example.com")
+    monkeypatch.setenv("EMAIL_PASS", "abcd efgh ijkl mnop")
+    fake_smtplib = mock.MagicMock()
+    monkeypatch.setattr(check_release, "smtplib", fake_smtplib)
+    smtp = fake_smtplib.SMTP_SSL.return_value.__enter__.return_value
+
+    check_release.send_email_notification("Subject", "Body")
+
+    smtp.login.assert_called_once_with("user@example.com", "abcdefghijklmnop")
+    smtp.send_message.assert_called_once()
